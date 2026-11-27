@@ -28,6 +28,79 @@ FiLM-GPNet is evaluated against Goldstein filtering across three AOIs, including
 
 ---
 
+## JSTARS Journal Extension — Loss-Component Ablation (branch `JSTARS-ablation`)
+
+The IGARSS 2026 result is being extended into a JSTARS joint journal paper
+(sources in `JSTARS_Journal_Paper/`, mirrored to Overleaf). The journal
+paper's Table II is a six-variant leave-one-out loss-component ablation on
+AOI_000 (Hawaii), 20 epochs each, against a **repaired** full-objective
+anchor that activates `L_tmp` — dead code in the published IGARSS training
+recipe (the training loop never populated `phi_stack` / `sbas_A`). The
+repair uses a per-batch stochastic SBAS surrogate with ridge-regularised
+least-squares (`λ = 1e-3`); full narrative and reconciliation with the
+IGARSS anchor are in `JSTARS_Journal_Paper/ablation_result.md`.
+
+| Variant | Closure ↓ | Unwrap ↑ | NMAD ↓ (m) | Temporal ↓ |
+|---|---:|---:|---:|---:|
+| Goldstein baseline (same tree) | 1.017 | 0.256 | 40.13 | 1.158 |
+| IGARSS published FiLM-GPNet | 0.915 | 0.258 | 39.44 | 0.367 |
+| **Full objective (repaired, `L_tmp` active)** | **0.651** | 0.258 | 40.07 | 0.543 |
+| Full − `L_unc` | 0.866 | 0.250 | 42.25 | **0.292** |
+| Full − `L_cls` | 0.976 | 0.245 | 39.93 | 1.156 |
+| Full − `L_tmp` | 0.681 | 0.254 | 40.12 | 0.582 |
+| Full − `L_grd` | 0.717 | 0.254 | **39.73** | 0.552 |
+| No FiLM conditioning (`--zero_film`) | 1.018 | 0.236 | 40.13 | 0.369 |
+
+Headline findings (full discussion in `ablation_result.md` §3):
+
+- **`L_cls` is load-bearing.** Removing the triplet closure loss (and the
+  triplet dataloader with it) returns the model to within 4% of Goldstein
+  on closure and essentially Goldstein on temporal residual.
+- **`L_unc` exposes a DEM-vs-temporal trade-off.** Dropping it is
+  best-in-table on temporal (0.292 rad, −46% vs the anchor) but
+  worst-in-table on Height NMAD (42.25 m) — the heteroscedastic NLL
+  down-weights the fringe-discontinuity pixels on which the SBAS fit
+  depends.
+- **FiLM drives pair-level restoration, not stack-level consistency.**
+  Zero-FiLM collapses closure to Goldstein and gives the worst unwrap
+  rate, yet keeps temporal nearly identical to the published anchor —
+  stack-level consistency flows through `L_cls` + `L_tmp`, not through
+  the geometry metadata.
+
+### Reproducing Table II
+
+```bash
+# Six training runs (serial on one GPU, ~5 GPU-days total)
+bash scripts/run_jstars_ablations_20261113.sh
+
+# Six-variant eval sweep (inference → SNAPHU unwrap on SLURM → M1–M5)
+bash scripts/run_jstars_eval_20261119.sh
+bash scripts/status_jstars_eval_20261119.sh   # progress dashboard
+```
+
+### New files added on `JSTARS-ablation`
+
+Timestamped per the project naming rule; the published IGARSS training
+script and checkpoint are left untouched so Table I remains reproducible.
+
+- `experiments/enhanced/train_film_unet_ltmp_active_20261113.py` — forked
+  training script, activates `L_tmp` via the per-batch SBAS surrogate.
+- `scripts/run_jstars_ablations_20261113.sh` — six-variant training
+  orchestrator with `--dry-run`, `--only <tag>`, continue-on-error.
+- `scripts/build_jstars_eval_tree_20261119.py` — builds a parallel
+  `JSTARS_eval_*` output tree so the IGARSS outputs are not touched.
+- `eval/compute_metrics_jstars_20261119.py` — eval fork for Table II.
+- `scripts/unwrap_snaphu_jstars_20261119.py` and
+  `scripts/slurm_jstars_snaphu_{20261119,fast,itee,multi}_20261119.sbatch` —
+  SNAPHU SLURM templates for the eval sweep.
+- `scripts/run_jstars_eval_20261119.sh`, `scripts/status_jstars_eval_20261119.sh` —
+  eval orchestration and dashboard.
+- `SLURM_tutorial.md` — two-part practical SLURM guide written while
+  running the eval sweep (Part I: fundamentals; Part II: pitfalls,
+  including the silent-kill-at-TIMEOUT behaviour).
+
+---
+
 ## Method
 
 ### FiLM-GPNet Architecture
